@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>루비드컴 AI 음성 관리 센터</title>
+    <!-- 외부 라이브러리 로드 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;700;900&display=swap');
+        body { font-family: 'Pretendard', sans-serif; }
+        @media print { .no-print { display: none !important; } }
+        .animate-wave { animation: wave 1.5s infinite ease-in-out; }
+        @keyframes wave { 0%, 100% { transform: scaleY(0.5); } 50% { transform: scaleY(1.5); } }
+    </style>
+</head>
+<body class="bg-[#F8FAFC]">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useRef } = React;
+
+        // Firebase & SDK Mock/Import Simulation (In HTML, we use CDN or Globals)
+        // Note: In a real standalone, you'd import from 'https://www.gstatic.com/firebasejs/...'
+        // For this SPA version, we'll implement the logic based on the core React file.
+        
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'rubidcom-voice-v1';
+        const apiKey = ""; // Runtime provides the key
+
+        // Lucide Icon Helper
+        const Icon = ({ name, size = 18, className = "" }) => {
+            const LucideIcon = lucide.icons[name.charAt(0).toUpperCase() + name.slice(1).replace(/-([a-z])/g, g => g[1].toUpperCase())] || lucide.icons.HelpCircle;
+            return <i data-lucide={name} className={className} style={{ width: size, height: size }}></i>;
+        };
+
+        const NavItem = ({ icon, label, active, onClick }) => (
+            <button onClick={onClick} className={`w-full flex items-center gap-4 px-5 py-4 rounded-2xl transition-all duration-300 font-bold text-[13.5px] ${
+                active ? 'bg-indigo-600 text-white shadow-xl shadow-indigo-600/30' : 'text-slate-500 hover:text-white hover:bg-slate-800'
+            }`}>
+                <Icon name={icon} size={18} /> <span className="tracking-tight">{label}</span>
+            </button>
+        );
+
+        const StatBox = ({ title, value, icon, color, highlight }) => {
+            const colors = { indigo: 'text-indigo-600 bg-indigo-50', rose: 'text-rose-600 bg-rose-50', emerald: 'text-emerald-600 bg-emerald-50', amber: 'text-amber-600 bg-amber-50' };
+            return (
+                <div className={`p-6 rounded-[2rem] border transition-all ${highlight ? 'bg-slate-900 text-white border-slate-800 shadow-xl' : 'bg-white border-slate-100 shadow-sm'}`}>
+                    <div className="flex justify-between items-start mb-5">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{title}</span>
+                        <div className={`p-2.5 rounded-xl ${highlight ? 'bg-slate-800 text-indigo-400' : colors[color]}`}><Icon name={icon} size={20} /></div>
+                    </div>
+                    <div className="text-2xl font-black tracking-tighter">{value.toLocaleString()}원</div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [loading, setLoading] = useState(false);
+            const [projects, setProjects] = useState([
+                { id: 1, title: '브랜딩 캠페인', client: 'A사', budget: 5000000, status: '진행중' },
+                { id: 2, title: 'SNS 광고 대행', client: 'B사', budget: 12000000, status: '진행중' }
+            ]);
+            const [transactions, setTransactions] = useState([
+                { id: 101, type: '매출', client: 'A사', supply: 5000000, total: 5500000, date: '2026-02-01' }
+            ]);
+
+            // Voice States
+            const [isListening, setIsListening] = useState(false);
+            const [transcript, setTranscript] = useState('');
+            const [aiResponse, setAiResponse] = useState('');
+            const [isProcessing, setIsProcessing] = useState(false);
+            const [showAiPanel, setShowAiPanel] = useState(false);
+            const recognitionRef = useRef(null);
+
+            useEffect(() => { lucide.createIcons(); }, [activeTab, projects]);
+
+            // TTS Logic
+            const speak = async (text) => {
+                try {
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: `Say warmly and professionally: ${text}` }] }],
+                            generationConfig: {
+                                responseModalities: ["AUDIO"],
+                                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } }
+                            }
+                        })
+                    });
+                    const result = await response.json();
+                    const base64Data = result.candidates[0].content.parts[0].inlineData.data;
+                    const audio = new Audio("data:audio/wav;base64," + base64Data); // Simplified for browser playback
+                    audio.play();
+                } catch (e) { console.error("TTS 오류", e); }
+            };
+
+            const processVoiceCommand = async (command) => {
+                setIsProcessing(true);
+                setAiResponse("유실장님, 요청하신 내용을 분석 중입니다...");
+                
+                try {
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: `User Command: ${command}` }] }],
+                            systemInstruction: { parts: [{ text: "당신은 광고대행사 루비드컴의 AI 비서입니다. 유실장님의 명령을 이해하고 JSON으로 응답하세요. action(SWITCH_TAB, READ_SUMMARY)과 message(한국어)를 포함하세요." }] },
+                            generationConfig: { responseMimeType: "application/json" }
+                        })
+                    });
+                    const data = await response.json();
+                    const result = JSON.parse(data.candidates[0].content.parts[0].text);
+                    setAiResponse(result.message);
+                    speak(result.message);
+                    if (result.action === "SWITCH_TAB") setActiveTab(result.payload?.tabName || "dashboard");
+                } catch (e) {
+                    setAiResponse("죄송해요 유실장님, 다시 말씀해 주시겠어요?");
+                } finally { setIsProcessing(false); }
+            };
+
+            const toggleListening = () => {
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SpeechRecognition) return alert("크롬 브라우저를 사용해 주세요.");
+
+                if (isListening) {
+                    recognitionRef.current.stop();
+                    setIsListening(false);
+                } else {
+                    const recognition = new SpeechRecognition();
+                    recognition.lang = 'ko-KR';
+                    recognition.onstart = () => { setIsListening(true); setShowAiPanel(true); setTranscript('듣고 있습니다...'); };
+                    recognition.onresult = (e) => {
+                        const text = e.results[0][0].transcript;
+                        setTranscript(text);
+                        processVoiceCommand(text);
+                    };
+                    recognition.onend = () => setIsListening(false);
+                    recognitionRef.current = recognition;
+                    recognition.start();
+                }
+            };
+
+            const summary = useMemo(() => {
+                const s = transactions.filter(t => t.type === '매출').reduce((a, c) => a + c.supply, 0);
+                const c = transactions.filter(t => t.type !== '매출').reduce((a, c) => a + c.supply, 0);
+                return { sales: s, costs: c, profit: s - c, active: projects.length };
+            }, [transactions, projects]);
+
+            return (
+                <div className="min-h-screen flex flex-col md:flex-row overflow-hidden relative">
+                    <aside className="w-full md:w-72 bg-slate-900 text-white p-6 shrink-0 flex flex-col z-20 shadow-2xl no-print">
+                        <div className="flex items-center gap-3 mb-10 px-2">
+                            <div className="bg-indigo-500 p-2 rounded-xl text-white shadow-lg"><Icon name="layers" size={22} /></div>
+                            <div>
+                                <span className="font-black text-xl tracking-tight block leading-none">RUBIDCOM</span>
+                                <span className="text-[10px] text-indigo-400 font-bold uppercase tracking-widest mt-1 block flex items-center gap-1">
+                                    <Icon name="sparkles" size={10}/> AI ACTIVE
+                                </span>
+                            </div>
+                        </div>
+                        <nav className="space-y-1 flex-1">
+                            <NavItem icon="layout-dashboard" label="대시보드" active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} />
+                            <NavItem icon="briefcase" label="캠페인 관리" active={activeTab === 'projects'} onClick={() => setActiveTab('projects')} />
+                            <NavItem icon="receipt" label="회계 장부" active={activeTab === 'finance'} onClick={() => setActiveTab('finance')} />
+                            <NavItem icon="user-check" label="원천세 명세" active={activeTab === 'tax'} onClick={() => setActiveTab('tax')} />
+                        </nav>
+                    </aside>
+
+                    <main className="flex-1 overflow-y-auto h-screen p-4 md:p-10 pb-32">
+                        <header className="mb-10">
+                            <h1 className="text-3xl font-black text-slate-900 tracking-tight">유실장님의 스마트 워크스페이스</h1>
+                            <p className="text-slate-500 text-sm mt-1">AI 음성 비서가 업무를 도와드릴 준비가 되었습니다.</p>
+                        </header>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
+                            <StatBox title="총 매출" value={summary.sales} icon="arrow-up-right" color="indigo" />
+                            <StatBox title="지출 총액" value={summary.costs} icon="arrow-down-right" color="rose" />
+                            <StatBox title="예상 순이익" value={summary.profit} icon="dollar-sign" color="emerald" highlight />
+                            <StatBox title="진행 캠페인" value={summary.active} icon="briefcase" color="amber" />
+                        </div>
+
+                        <div className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm p-8 min-h-[400px]">
+                            {activeTab === 'dashboard' ? (
+                                <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+                                    <div>
+                                        <h3 className="font-black mb-6">진행 중인 캠페인</h3>
+                                        <div className="space-y-3">
+                                            {projects.map(p => (
+                                                <div key={p.id} className="p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-sm flex justify-between">
+                                                    <span>{p.title}</span>
+                                                    <span className="text-indigo-600">{p.budget.toLocaleString()}원</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="bg-slate-900 p-8 rounded-[2rem] text-white">
+                                        <h3 className="font-black mb-4 flex items-center gap-2 text-indigo-400"><Icon name="volume2" /> AI 비서에게 말해보세요</h3>
+                                        <p className="text-sm text-slate-400 leading-relaxed mb-6">마이크 버튼을 누르고 아래와 같이 말씀해 보세요.</p>
+                                        <div className="space-y-3">
+                                            <div className="p-3 bg-slate-800 rounded-xl text-xs font-bold hover:bg-slate-700 transition-all cursor-pointer">"현재 사업 현황 브리핑해줘"</div>
+                                            <div className="p-3 bg-slate-800 rounded-xl text-xs font-bold hover:bg-slate-700 transition-all cursor-pointer">"캠페인 관리 탭으로 이동해줘"</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="py-20 text-center text-slate-300 font-bold italic">데이터 동기화 완료. 상세 내역을 확인하세요.</div>
+                            )}
+                        </div>
+
+                        {/* AI 보이스 어시스턴트 플로팅 UI */}
+                        <div className="fixed bottom-8 right-8 flex flex-col items-end gap-4 z-50">
+                            {showAiPanel && (
+                                <div className="w-80 bg-white rounded-3xl shadow-2xl border border-indigo-100 p-6 mb-2 animate-in fade-in slide-in-from-bottom-4">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <span className="text-[10px] font-black text-indigo-600 bg-indigo-50 px-2 py-1 rounded">RUBIDCOM AI</span>
+                                        <button onClick={() => setShowAiPanel(false)} className="text-slate-300 hover:text-slate-600"><Icon name="x" size={16}/></button>
+                                    </div>
+                                    <div className="mb-4">
+                                        <p className="text-[10px] text-slate-400 font-bold uppercase mb-1 tracking-widest">나의 명령</p>
+                                        <p className="text-sm font-bold text-slate-800 italic">"{transcript}"</p>
+                                    </div>
+                                    <div className="pt-4 border-t border-slate-50">
+                                        <p className="text-[10px] text-indigo-400 font-bold uppercase mb-1 tracking-widest">AI 답변</p>
+                                        <p className={`text-sm font-medium text-indigo-900 leading-relaxed ${isProcessing ? 'animate-pulse' : ''}`}>
+                                            {aiResponse || "유실장님, 듣고 있습니다. 무엇을 도와드릴까요?"}
+                                        </p>
+                                    </div>
+                                    {isListening && (
+                                        <div className="mt-4 flex justify-center gap-1 items-end h-8">
+                                            {[1,2,3,4,5].map(i => <div key={i} className="w-1 bg-indigo-500 rounded-full animate-wave" style={{height: '60%', animationDelay: `${i*0.15}s`}}></div>)}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                            <button onClick={toggleListening} className={`w-16 h-16 rounded-full flex items-center justify-center shadow-2xl transition-all active:scale-90 ${isListening ? 'bg-rose-500 animate-pulse' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
+                                <Icon name={isListening ? "mic-off" : "mic"} size={24} className="text-white" />
+                            </button>
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
